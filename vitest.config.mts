@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import { fileURLToPath } from 'node:url';
 
 export default defineConfig({
   test: {
@@ -15,7 +16,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      obsidian: './tests/__mocks__/obsidian.mock.ts'
+      obsidian: fileURLToPath(new URL('./tests/__mocks__/obsidian.mock.ts', import.meta.url))
     }
   }
 });
