@@ -5,7 +5,7 @@ on:
     tags:
       # Semver-only filter. Glob "[0-9]*" requires the tag to start with a
       # digit, which matches versioned releases (0.11.0, 1.0.0, …) and
-      # excludes the project's local-sync refs (test-sync, handbook-sync).
+      # excludes the project's sync refs (sync/<kind>/<branch>).
       # Pushing a sync tag previously triggered this workflow and created
       # bogus published releases under the sync-tag name.
       - "[0-9]*"

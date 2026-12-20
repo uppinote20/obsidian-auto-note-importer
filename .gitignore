@@ -32,5 +32,7 @@ data.json
 # Private docs (symlinked)
 .private/
 docs
-.claude
+# .claude: private items symlinked from .private/; only sync-tags.json tracked
+.claude/*
+!.claude/sync-tags.json
 .superpowers/
