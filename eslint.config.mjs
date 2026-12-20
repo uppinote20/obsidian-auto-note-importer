@@ -1,3 +1,5 @@
+// @handbook 3.2-eslint-rules
+// @handbook 5.1-ui-components
 import js from '@eslint/js';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import tseslint from 'typescript-eslint';
