@@ -162,7 +162,7 @@ Code ↔ Docs 양방향 링크 시스템:
 
 - **Code → Tests**: `@tested {path}` (e2e harness는 `e2e:` prefix)
 - **Tests → Code**: `@covers {path}`
-- **Sync**: `/update-test-map` (test-sync 태그 기반)
+- **Sync**: `/st:update-test-map` (`sync/test/<branch>` 태그, 선언 `.claude/sync-tags.json`)
 
 ### Quick Reference
 

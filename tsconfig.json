@@ -1,4 +1,5 @@
 {
+  // @handbook 3.1-typescript-configuration
   "compilerOptions": {
     "baseUrl": ".",
     "inlineSourceMap": true,
