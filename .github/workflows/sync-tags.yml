@@ -1,4 +1,4 @@
-# st sync-tags workflow v0.4.4 sha256:9d88429c0b41
+# st sync-tags workflow v0.4.13 sha256:d12377f2e921
 # st sync tags — installed by `/st:setup` (or copy to .github/workflows/sync-tags.yml) in a repo that declares
 # `.claude/sync-tags.json` {"sync": [...]} (or a scope {"dir": ..., "sync": [...]}). Rules: docs/design/sync-config.md
 # in the supertether repo.
@@ -6,7 +6,8 @@
 # - Shows a `sync/tags` commit status on the PR head: success when every declared
 #   `sync/<kind>/<branch>` tag on origin points at the head, failure naming the missing/stale ones.
 #   Re-evaluated when the branch is pushed and again when sync tags are pushed
-#   (/st:ship-sync pushes the branch first, then the tags — the second run turns it green).
+#   (/st:ship-sync pushes the branch first, then the tags — the second run turns it green). The two runs can
+#   overlap: a run that writes failure reads the tags again and posts success if they now point at the head.
 # - With `scopes` in the config, only the scopes the PR touched need tags (`sync/<kind>@<scope>/<branch>`;
 #   root-scope files use `sync/<kind>/<branch>`), and only for that scope's kinds: its own "sync" when it is
 #   {"dir": ..., "sync": [...]}, else the top-level "sync". Every declared kind is required, simplify included
@@ -35,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
       - name: Evaluate or clean up sync tags
@@ -159,9 +160,9 @@ jobs:
           elif [ -z "$kinds" ]; then
             items=""
           elif [ "$scoped" = 1 ]; then
-            filesf=$(mktemp)
+            filesf=$(mktemp)  # a rename lists both paths: it touches the scope it left and the one it entered
             if gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_num/files" --paginate \
-                 --jq '.[] | .filename' > "$filesf"; then
+                 --jq '.[] | .filename, (select(.status == "renamed") | .previous_filename // empty)' > "$filesf"; then
               items=$(pysync items "$filesf")
             else
               undetermined="could not list the changed files of #$pr_num"
@@ -170,12 +171,17 @@ jobs:
             items=$kinds
           fi
 
-          tags=$(git ls-remote origin "refs/tags/sync/*/$branch" "refs/tags/sync/*/$branch^{}")
-          bad=""
-          for k in $items; do
-            got=$(printf '%s\n' "$tags" | awk -v r="refs/tags/sync/$k/$branch" '$2==r || $2==r"^{}" {s=$1} END{print s}')
-            if [ "$got" != "$sha" ]; then bad="$bad $k"; fi
-          done
+          # Sets $bad to the required items whose tag on origin does not point at $sha (read live each call).
+          check_tags() {
+            local tags got k
+            tags=$(git ls-remote origin "refs/tags/sync/*/$branch" "refs/tags/sync/*/$branch^{}")
+            bad=""
+            for k in $items; do
+              got=$(printf '%s\n' "$tags" | awk -v r="refs/tags/sync/$k/$branch" '$2==r || $2==r"^{}" {s=$1} END{print s}')
+              if [ "$got" != "$sha" ]; then bad="$bad $k"; fi
+            done
+          }
+          check_tags
 
           if [ "$EVENT" = "pull_request" ] && [ "$ACTION" = "closed" ]; then
             [ "$MERGED" = "true" ] || { echo "closed without merge; tags kept"; exit 0; }
@@ -213,19 +219,39 @@ jobs:
               echo "post-merge: missing$bad — issue #${issue:-none}, commented on #$PR_NUMBER"
             fi
             refs=$(branch_refs "$branch")
-            for r in $refs; do git push origin ":$r"; done
-            echo "deleted: ${refs:-none}"
+            # One rejected delete (e.g. by a tag ruleset) must not keep the other tags; the run still ends red.
+            deleted=""; rejected=""
+            for r in $refs; do
+              if git push origin ":$r"; then deleted="$deleted $r"; else rejected="$rejected $r"; fi
+            done
+            deleted=${deleted# }
+            echo "deleted: ${deleted:-none}"
+            if [ -n "$rejected" ]; then
+              echo "::error::could not delete:$rejected — if the push error above is GH013, a tag ruleset covers sync tags: add refs/tags/sync/**/* to its exclude list (refs/tags/sync/** does not work: a trailing ** matches one path segment, sync tags have several)"
+              exit 1
+            fi
             exit 0
           fi
 
           if [ -n "$undetermined" ]; then echo "$undetermined; no status written"; exit 0; fi
           [ -n "$items" ] || { echo "no sync tags required for this PR; skipping"; exit 0; }
 
-          if [ -z "$bad" ]; then
-            state=success; desc="sync tags at head: $items"
-          else
-            state=failure; desc="missing or stale:$bad — run /st:ship-sync"
+          post_status() {
+            if [ -z "$bad" ]; then
+              state=success; desc="sync tags at head: $items"
+            else
+              state=failure; desc="missing or stale:$bad — run /st:ship-sync"
+            fi
+            echo "$branch@${sha:0:7}: $state ($desc)"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" \
+              -f state="$state" -f context="sync/tags" -f description="${desc:0:139}" >/dev/null
+          }
+          post_status
+          # Runs for one branch overlap (/st:ship-sync pushes the branch, then the tags): a run whose snapshot
+          # predates the tag push can write its failure after the tag-push run wrote success. Tags only move
+          # toward the head and a status is per sha, so reading again after writing a failure and posting the
+          # success it now sees keeps a stale failure from being the last word.
+          if [ -n "$bad" ]; then
+            check_tags
+            if [ -z "$bad" ]; then echo "re-read: tags reached the head after the first read"; post_status; fi
           fi
-          echo "$branch@${sha:0:7}: $state ($desc)"
-          gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" \
-            -f state="$state" -f context="sync/tags" -f description="${desc:0:139}" >/dev/null
