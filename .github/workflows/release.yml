@@ -11,7 +11,7 @@ on:
       # bogus published releases under the sync-tag name.
       - "[0-9]*"
 
-# Split into two jobs so that npm install (which can run third-party
+# The build is a job of its own so that npm install (which can run third-party
 # postinstall scripts) never executes in the same job as the OIDC
 # `id-token: write` permission. Build deps cannot exfiltrate the
 # attestation signing identity.
@@ -55,27 +55,17 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  release:
+  attest:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Shared with release-drafter.yml, which rewrites the draft's whole body.
-    concurrency:
-      group: release-drafter-publish
-      queue: max
     permissions:
-      contents: write
       # Sigstore OIDC + attestation publishing. Scoped to this job only,
       # which runs no npm install and no third-party code beyond the
       # pinned attest action.
       id-token: write
       attestations: write
     steps:
-      # SHA-pinned (v6.0.2).
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          persist-credentials: false
-
       - name: Download build artifacts
         # SHA-pinned (v8.0.1).
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -91,25 +81,12 @@ jobs:
             styles.css
             manifest.json
 
-      - name: Create or update release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag="${GITHUB_REF#refs/tags/}"
-
-          # The draft for this tag wins: a PR merged right after the tag push may already have
-          # started the next draft, so there can be two. Otherwise take the newest.
-          drafts=$(gh release list --json tagName,isDraft,createdAt \
-            -q 'sort_by(.createdAt) | reverse | .[] | select(.isDraft) | .tagName')
-          existing=$(grep -m1 -xF -- "${tag%%+*}" <<< "$drafts" || head -1 <<< "$drafts")
-
-          if [ -n "$existing" ]; then
-            # Upload assets to existing draft and update tag/title
-            gh release upload "$existing" main.js manifest.json styles.css --clobber
-            gh release edit "$existing" --tag "$tag" --title "$tag" --draft=false
-          else
-            # No draft exists — create and publish directly
-            gh release create "$tag" \
-              --title="$tag" \
-              main.js manifest.json styles.css
-          fi
+  # The logic is shared: https://github.com/uppinote20/release-notes. Fix it there, not here.
+  release:
+    needs: attest
+    permissions:
+      contents: write
+      pull-requests: read
+    uses: uppinote20/release-notes/.github/workflows/publish.yml@v1
+    with:
+      artifacts: plugin-build
