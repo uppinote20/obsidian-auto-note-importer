@@ -58,6 +58,11 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Shared with release-drafter.yml, which rewrites the draft's whole body.
+    concurrency:
+      group: release-drafter-publish
+      queue: max
     permissions:
       contents: write
       # Sigstore OIDC + attestation publishing. Scoped to this job only,
@@ -92,8 +97,11 @@ jobs:
         run: |
           tag="${GITHUB_REF#refs/tags/}"
 
-          # Check for existing draft release (created by release-drafter)
-          existing=$(gh release list --json tagName,isDraft -q '.[] | select(.isDraft) | .tagName' | head -1)
+          # The draft for this tag wins: a PR merged right after the tag push may already have
+          # started the next draft, so there can be two. Otherwise take the newest.
+          drafts=$(gh release list --json tagName,isDraft,createdAt \
+            -q 'sort_by(.createdAt) | reverse | .[] | select(.isDraft) | .tagName')
+          existing=$(grep -m1 -xF -- "${tag%%+*}" <<< "$drafts" || head -1 <<< "$drafts")
 
           if [ -n "$existing" ]; then
             # Upload assets to existing draft and update tag/title
